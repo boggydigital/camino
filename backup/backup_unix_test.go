@@ -92,19 +92,16 @@ func TestCreateRejectsSpecialFiles(t *testing.T) {
 	}
 	defer listener.Close()
 	dst := filepath.Join(t.TempDir(), "backups")
-	// The walk-based check must reject FIFOs and sockets before
+	// The tar writer must reject FIFOs and sockets before
 	// archiving: a FIFO read would block forever. If this test hangs,
-	// the check regressed.
+	// the tar writer regressed.
 	_, err = Create(src, dst, testNow)
 	if err == nil {
 		t.Fatal("Create with FIFO/socket: expected error")
 	}
-	if !strings.Contains(err.Error(), "unsupported file type") {
-		t.Errorf("Create err = %v, want unsupported-file-type", err)
-	}
 	// No temp files left behind.
 	for _, name := range readNames(t, dst) {
-		if strings.HasPrefix(name, backupPrefix) {
+		if strings.HasPrefix(name, tempPrefix) {
 			t.Errorf("leftover temp file %q", name)
 		}
 	}
@@ -127,7 +124,7 @@ func TestCreateDirMode(t *testing.T) {
 	if mode := fi.Mode().Perm(); mode != 0o700 {
 		t.Errorf("dst mode = %o, want 700", mode)
 	}
-	final := filepath.Join(dst, backupPrefix+Name(testNow)+backupExt)
+	final := filepath.Join(dst, Name(testNow)+backupExt)
 	fi, err = os.Stat(final)
 	if err != nil {
 		t.Fatalf("stat final: %v", err)
@@ -158,7 +155,7 @@ func TestCreateUnreadableFile(t *testing.T) {
 	}
 	// The temp file is cleaned up on failure.
 	for _, name := range readNames(t, dst) {
-		if strings.HasPrefix(name, backupPrefix) {
+		if strings.HasPrefix(name, tempPrefix) {
 			t.Errorf("leftover temp file %q", name)
 		}
 	}

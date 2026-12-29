@@ -15,12 +15,12 @@ import (
 
 // Layout is the backup timestamp layout. Backup names are rendered in
 // UTC.
-const Layout = "2006-01-02_15-04-05"
+const Layout = "2006-01-02-15-04-05"
 
 const (
-	// backupPrefix prefixes both completed backups and in-progress
-	// temp files, so all backup artifacts are recognizable together.
-	backupPrefix = ".backup-"
+	// tempPrefix prefixes in-progress temp files. Completed backups
+	// carry no prefix, so finished artifacts stay visible in listings.
+	tempPrefix = ".backup-"
 	// backupExt is the extension of completed backups. Temp files
 	// created by Create lack it, so they are never mistaken for
 	// completed backups.
@@ -47,11 +47,11 @@ func Name(t time.Time) string {
 // false for names that are not backup names.
 func parseName(name string) (time.Time, bool) {
 
-	if !strings.HasPrefix(name, backupPrefix) || !strings.HasSuffix(name, backupExt) {
+	if !strings.HasSuffix(name, backupExt) {
 		return time.Time{}, false
 	}
 
-	middle := strings.TrimSuffix(strings.TrimPrefix(name, backupPrefix), backupExt)
+	middle := strings.TrimSuffix(name, backupExt)
 
 	ts, err := time.Parse(Layout, middle)
 	if err != nil {
@@ -69,7 +69,7 @@ func parseName(name string) (time.Time, bool) {
 }
 
 // Create archives the directory tree rooted at src as a gzip-compressed
-// tar file named backupPrefix+Name(now)+backupExt in dstDir, and
+// tar file named Name(now)+backupExt in dstDir, and
 // returns the path of the completed backup.
 //
 // The archive contains the contents of src (not the directory itself).
@@ -100,32 +100,24 @@ func Create(src, dstDir string, now time.Time) (string, error) {
 		return "", fmt.Errorf("create destination: %w", err)
 	}
 
-	final := filepath.Join(dstDir, backupPrefix+Name(now)+backupExt)
+	final := filepath.Join(dstDir, Name(now)+backupExt)
 	if _, err := os.Stat(final); err == nil {
 		return "", fmt.Errorf("%w: %s", fs.ErrExist, final)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("stat destination: %w", err)
 	}
 
-	if err := checkSpecialFiles(src); err != nil {
-		return "", err
-	}
-
-	tmp, err := os.CreateTemp(dstDir, backupPrefix+"*")
+	tmp, err := os.CreateTemp(dstDir, tempPrefix+"*")
 	if err != nil {
 		return "", fmt.Errorf("create temp: %w", err)
 	}
 
 	if err := writeArchive(tmp, src); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return "", fmt.Errorf("archive: %w", err)
+		return "", errors.Join(fmt.Errorf("archive: %w", err), os.Remove(tmp.Name()))
 	}
 
 	if err := os.Rename(tmp.Name(), final); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return "", fmt.Errorf("rename: %w", err)
+		return "", errors.Join(fmt.Errorf("rename: %w", err), os.Remove(tmp.Name()))
 	}
 
 	slog.Debug("backup: created", "src", src, "file", final)
@@ -135,12 +127,13 @@ func Create(src, dstDir string, now time.Time) (string, error) {
 // writeArchive writes src as a gzip-compressed tar archive to f. All
 // closers run in order and their errors are joined: the tar writer must
 // be closed before the gzip writer, which must be closed before the
-// file.
+// file sync, which must precede the file close. The sync keeps a
+// renamed backup from being empty or partial after a crash.
 func writeArchive(f *os.File, src string) error {
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
 	addErr := tw.AddFS(os.DirFS(src))
-	return errors.Join(addErr, tw.Close(), gz.Close(), f.Close())
+	return errors.Join(addErr, tw.Close(), gz.Close(), f.Sync(), f.Close())
 }
 
 // checkDstNotInSrc rejects dstDir inside or equal to src.
@@ -199,30 +192,14 @@ func evalPathExisting(p string) string {
 	return filepath.Join(evalPathExisting(parent), filepath.Base(p))
 }
 
-// checkSpecialFiles walks src (without following symlinks) and rejects
-// sockets, FIFOs, and device nodes: they cannot be archived faithfully
-// (a FIFO read would block forever) and os.DirFS cannot serve their
-// contents.
-func checkSpecialFiles(src string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || d.Type()&fs.ModeSymlink != 0 || d.Type().IsRegular() {
-			return nil
-		}
-		return fmt.Errorf("unsupported file type %s: %s", d.Type(), path)
-	})
-}
-
 // Prune removes backups selected by Select and abandoned temp files
 // from dir.
 //
-// Temp files — .backup-* entries without the backup extension — are
-// removed once at least tempFileMaxAge old; younger ones may belong to
-// an in-progress Create. Directories and unrelated entries are left
-// alone. All failures are collected and returned joined; a missing dir
-// is an error.
+// Temp files — .backup-* entries — are removed once at least
+// tempFileMaxAge old; younger ones may belong to an in-progress
+// Create. Directories and unrelated entries are left alone. All
+// failures are collected and returned joined; a missing dir is an
+// error.
 func Prune(dir string, now time.Time, p Policy) error {
 
 	entries, err := os.ReadDir(dir)
@@ -236,19 +213,18 @@ func Prune(dir string, now time.Time, p Policy) error {
 			continue
 		}
 		name := e.Name()
-		if !strings.HasPrefix(name, backupPrefix) {
+		if strings.HasPrefix(name, tempPrefix) {
+			fi, err := e.Info()
+			if err != nil {
+				continue // skip unstatable temp files, mirroring kevlar
+			}
+			if now.Sub(fi.ModTime()) >= tempFileMaxAge {
+				tempNames = append(tempNames, name)
+			}
 			continue
 		}
 		if strings.HasSuffix(name, backupExt) {
 			backupNames = append(backupNames, name)
-			continue
-		}
-		fi, err := e.Info()
-		if err != nil {
-			continue // skip unstatable temp files, mirroring kevlar
-		}
-		if now.Sub(fi.ModTime()) >= tempFileMaxAge {
-			tempNames = append(tempNames, name)
 		}
 	}
 

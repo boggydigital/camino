@@ -10,19 +10,21 @@ import (
 )
 
 func FuzzParseName(f *testing.F) {
-	f.Add(".backup-2026-12-28_15-04-05.tar.gz")
+	f.Add("2026-12-28-15-04-05.tar.gz")
 	f.Add("2026-12-28_15-04-05.tar.gz")
-	f.Add(".backup-junk.tar.gz")
+	f.Add(".backup-2026-12-28-15-04-05.tar.gz")
+	f.Add("junk.tar.gz")
 	f.Add("")
-	f.Add(".backup-.tar.gz")
-	f.Add(".backup-2026-12-28_15-04-05x.tar.gz")
+	f.Add(".tar.gz")
+	f.Add("2026-12-28-15-04-05x.tar.gz")
+	f.Add("0000-01-01-0-00-00.tar.gz")
 	f.Fuzz(func(t *testing.T, s string) {
 		ts, ok := parseName(s)
 		if !ok {
 			return
 		}
 		// A successfully parsed name round-trips through Name.
-		if got := backupPrefix + Name(ts) + backupExt; got != s {
+		if got := Name(ts) + backupExt; got != s {
 			t.Fatalf("parseName(%q) round-trip = %q", s, got)
 		}
 	})
@@ -30,15 +32,16 @@ func FuzzParseName(f *testing.F) {
 
 func FuzzSelect(f *testing.F) {
 	seed := strings.Join([]string{
-		".backup-2026-12-28_11-00-00.tar.gz",
-		".backup-2026-12-28_00-00-00.tar.gz",
-		".backup-2026-12-26_12-00-00.tar.gz",
+		"2026-12-28-11-00-00.tar.gz",
+		"2026-12-28-00-00-00.tar.gz",
+		"2026-12-26-12-00-00.tar.gz",
+		".backup-2026-12-28-11-00-00.tar.gz",
 		"junk",
 	}, "\n")
 	// 1798459200 = 2026-12-28T12:00:00Z = testNow.Unix().
 	f.Add(seed, int64(1798459200), int64(86400), 2)
 	f.Add(seed, int64(1798459200), int64(0), 0)
-	f.Add(".backup-2026-12-28_12-00-00.tar.gz", int64(1798459200), int64(0), 1)
+	f.Add("2026-12-28-12-00-00.tar.gz", int64(1798459200), int64(0), 1)
 	// Fuzz arguments must be scalars or []byte, so names arrive as a
 	// newline-separated string.
 	f.Fuzz(func(t *testing.T, raw string, nowUnix, maxAgeSec int64, keep int) {

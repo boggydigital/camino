@@ -25,12 +25,10 @@ type Policy struct {
 // Select returns the names in names that p selects for pruning, sorted
 // chronologically (oldest first). It is pure and permutation-invariant.
 //
-// Only names of the form backupPrefix + timestamp + backupExt with a
-// parseable UTC timestamp are candidates; every other name is ignored
-// and never selected. Candidates are ranked newest first (ties broken
-// by name, descending); the newest candidate is never selected — this
-// replaces the old "rename last backup to now" hack, so old backups
-// are genuinely deleted instead of renamed.
+// Only names of the form timestamp + backupExt with a parseable UTC
+// timestamp are candidates; every other name is ignored and never
+// selected. Candidates are ranked newest first (ties broken by name,
+// descending); the newest candidate is never selected.
 func Select(names []string, now time.Time, p Policy) []string {
 
 	type candidate struct {

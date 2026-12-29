@@ -18,7 +18,7 @@ var testNow = time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 
 // bn returns a backup file name for a timestamp hours before testNow.
 func bn(hours int) string {
-	return backupPrefix + Name(testNow.Add(-time.Duration(hours)*time.Hour)) + backupExt
+	return Name(testNow.Add(-time.Duration(hours)*time.Hour)) + backupExt
 }
 
 func TestName(t *testing.T) {
@@ -26,8 +26,8 @@ func TestName(t *testing.T) {
 		t    time.Time
 		want string
 	}{
-		{time.Date(2026, 12, 28, 15, 4, 5, 0, time.UTC), "2026-12-28_15-04-05"},
-		{time.Date(2026, 12, 28, 17, 4, 5, 0, time.FixedZone("plus2", 2*60*60)), "2026-12-28_15-04-05"},
+		{time.Date(2026, 12, 28, 15, 4, 5, 0, time.UTC), "2026-12-28-15-04-05"},
+		{time.Date(2026, 12, 28, 17, 4, 5, 0, time.FixedZone("plus2", 2*60*60)), "2026-12-28-15-04-05"},
 	}
 	for _, tc := range vectors {
 		if got := Name(tc.t); got != tc.want {
@@ -37,20 +37,21 @@ func TestName(t *testing.T) {
 }
 
 func TestParseName(t *testing.T) {
-	ts, ok := parseName(".backup-2026-12-28_15-04-05.tar.gz")
+	ts, ok := parseName("2026-12-28-15-04-05.tar.gz")
 	if !ok || !ts.Equal(time.Date(2026, 12, 28, 15, 4, 5, 0, time.UTC)) {
 		t.Errorf("parseName(valid) = (%v, %v)", ts, ok)
 	}
 	for _, junk := range []string{
-		"2026-12-28_15-04-05.tar.gz",          // no prefix
-		".backup-2026-12-28_15-04-05",         // no extension
-		".backup-junk.tar.gz",                 // unparseable
-		".backup-2026-13-28_15-04-05.tar.gz",  // month 13
-		".backup-2026-12-28_15-04-05x.tar.gz", // extra text
-		".backup-0000-01-01_0-00-00.tar.gz",   // one-digit hour (fuzz crasher)
-		".backup-2026-1-28_15-04-05.tar.gz",   // non-canonical month
+		"2026-12-28_15-04-05.tar.gz",         // underscore layout (old naming)
+		".backup-2026-12-28-15-04-05.tar.gz", // dot-prefixed (temp-style)
+		"2026-12-28-15-04-05",                // no extension
+		"junk.tar.gz",                        // unparseable
+		"2026-13-28-15-04-05.tar.gz",         // month 13
+		"2026-12-28-15-04-05x.tar.gz",        // extra text
+		"0000-01-01-0-00-00.tar.gz",          // one-digit hour (fuzz crasher)
+		"2026-1-28-15-04-05.tar.gz",          // non-canonical month
 		"",
-		".backup-.tar.gz",
+		".tar.gz", // empty middle
 	} {
 		if _, ok := parseName(junk); ok {
 			t.Errorf("parseName(%q) = ok, want failure", junk)
@@ -71,8 +72,8 @@ var selectVectors = []struct {
 	{"both", []string{bn(1), bn(2), bn(30), bn(40)}, 24 * time.Hour, 2, []string{bn(40), bn(30)}},
 	{"zero policy", []string{bn(1), bn(2), bn(3)}, 0, 0, nil},
 	{"all old, newest kept", []string{bn(2), bn(3), bn(4)}, time.Hour, 0, []string{bn(4), bn(3)}},
-	{"junk never selected", []string{"not-a-backup", ".backup-junk.tar.gz", ".backup-2026-12-28_12-00-00x.tar.gz", "", bn(50), bn(1)}, 24 * time.Hour, 0, []string{bn(50)}},
-	{"future not old", []string{backupPrefix + Name(testNow.Add(time.Hour)) + backupExt, bn(10)}, 0, 1, []string{bn(10)}},
+	{"junk never selected", []string{"not-a-backup", "junk.tar.gz", ".backup-2026-12-28-12-00-00.tar.gz", "2026-12-28-12-00-00x.tar.gz", "", bn(50), bn(1)}, 24 * time.Hour, 0, []string{bn(50)}},
+	{"future not old", []string{Name(testNow.Add(time.Hour)) + backupExt, bn(10)}, 0, 1, []string{bn(10)}},
 	{"duplicates are a set", []string{bn(30), bn(30), bn(1)}, 24 * time.Hour, 0, []string{bn(30)}},
 	{"keep larger than pool", []string{bn(1), bn(2)}, 0, 5, nil},
 	{"negative disables", []string{bn(30), bn(1)}, -time.Hour, -2, nil},
@@ -164,7 +165,7 @@ func TestCreateRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	want := filepath.Join(dst, ".backup-2026-12-28_12-00-00.tar.gz")
+	want := filepath.Join(dst, "2026-12-28-12-00-00.tar.gz")
 	if final != want {
 		t.Errorf("final = %q, want %q", final, want)
 	}

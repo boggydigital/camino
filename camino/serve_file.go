@@ -1,6 +1,8 @@
 package camino
 
 import (
+	"errors"
+	"io/fs"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -56,9 +58,11 @@ func ContentType(ct string) ServeOption {
 // Download or DownloadName to force a download, and ContentType to
 // override the type.
 //
-// Errors are logged via slog and never sent to the client: callers
-// get a bare 404 with no path information. Directories, FIFOs, and
-// sockets are rejected (a FIFO read would block forever).
+// Errors are logged via slog and never sent to the client with path
+// information: a missing path or a non-regular file (directory, FIFO,
+// socket) gets a bare 404, and stat or open failures get a generic
+// 500. Stat runs before the open, so a FIFO is rejected instead of
+// blocking — opening a FIFO waits for a writer.
 func ServeFile(w http.ResponseWriter, r *http.Request, path string, opts ...ServeOption) {
 
 	cfg := serveConfig{}
@@ -66,18 +70,15 @@ func ServeFile(w http.ResponseWriter, r *http.Request, path string, opts ...Serv
 		opt(&cfg)
 	}
 
-	f, err := os.Open(path)
+	fi, err := os.Stat(path)
 	if err != nil {
-		slog.Warn("camino: open failed", "path", path, "err", err)
-		http.NotFound(w, r)
-		return
-	}
-	defer f.Close()
-
-	fi, err := f.Stat()
-	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("camino: not found", "path", path)
+			http.NotFound(w, r)
+			return
+		}
 		slog.Error("camino: stat failed", "path", path, "err", err)
-		http.NotFound(w, r)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
 
@@ -86,6 +87,14 @@ func ServeFile(w http.ResponseWriter, r *http.Request, path string, opts ...Serv
 		http.NotFound(w, r)
 		return
 	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		slog.Error("camino: open failed", "path", path, "err", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	defer f.Close()
 
 	if cfg.contentType != "" {
 		w.Header().Set("Content-Type", cfg.contentType)

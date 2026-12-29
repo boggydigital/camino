@@ -63,8 +63,10 @@ type Dirs struct {
 //  2. Otherwise, root joined with the logical name.
 //
 // The resulting path is made absolute and cleaned. Two directories that
-// resolve to the same path are rejected; nesting is allowed. A name that
-// cleans to "." (for example "." or "a/..") resolves to root itself.
+// resolve to the same path are rejected, and so are two names that map
+// to the same environment variable (one override would then apply to
+// both); nesting is allowed. A name that cleans to "." (for example "."
+// or "a/..") resolves to root itself.
 // Directories are then created with the configured mode and checked for
 // writability.
 //
@@ -83,8 +85,14 @@ func New(root string, names map[Dir]string, opts ...Option) (*Dirs, error) {
 		return nil, errors.New("camino: root is empty")
 	}
 
+	if cfg.prefix == "" {
+		return nil, errors.New("camino: environment variable prefix is empty")
+	}
+
 	// Sorted iteration keeps validation and error messages deterministic.
 	dirs := slices.Sorted(maps.Keys(names))
+
+	seen := make(map[string]Dir, len(names))
 
 	for _, dir := range dirs {
 		name := names[dir]
@@ -94,6 +102,12 @@ func New(root string, names map[Dir]string, opts ...Option) (*Dirs, error) {
 		if !filepath.IsLocal(name) {
 			return nil, fmt.Errorf("camino: dir %d (%q): name %q is not local", dir, name, name)
 		}
+		varName := cfg.prefix + "_" + envVarName(name)
+		if other, ok := seen[varName]; ok {
+			return nil, fmt.Errorf("camino: dirs %d (%q) and %d (%q) map to the same environment variable %s",
+				other, names[other], dir, name, varName)
+		}
+		seen[varName] = dir
 	}
 
 	paths := make(map[Dir]string, len(names))
@@ -182,8 +196,7 @@ func checkWritable(dir string) error {
 
 	tmp := f.Name()
 	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
+		return errors.Join(err, os.Remove(tmp))
 	}
 
 	return os.Remove(tmp)

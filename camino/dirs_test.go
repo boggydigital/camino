@@ -129,6 +129,17 @@ func TestNewCollision(t *testing.T) {
 	}
 }
 
+func TestNewEnvVarCollision(t *testing.T) {
+	root := t.TempDir()
+	_, err := New(root, map[Dir]string{dirData: "my-data", dirBackups: "my_data"})
+	if err == nil || !strings.Contains(err.Error(), "same environment variable") {
+		t.Fatalf("expected env-var collision error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "CAMINO_MY_DATA") {
+		t.Errorf("error %q does not name the variable", err)
+	}
+}
+
 func TestNewPathExistsAsFile(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "data"), []byte("x"), 0o600); err != nil {
@@ -236,6 +247,14 @@ func TestNewEmptyRoot(t *testing.T) {
 	_, err := New("", map[Dir]string{dirData: "data"})
 	if err == nil || !strings.Contains(err.Error(), "root is empty") {
 		t.Fatalf("expected empty-root error, got %v", err)
+	}
+}
+
+func TestNewEmptyPrefix(t *testing.T) {
+	root := t.TempDir()
+	_, err := New(root, map[Dir]string{dirData: "data"}, EnvPrefix(""))
+	if err == nil || !strings.Contains(err.Error(), "prefix is empty") {
+		t.Fatalf("expected empty-prefix error, got %v", err)
 	}
 }
 
